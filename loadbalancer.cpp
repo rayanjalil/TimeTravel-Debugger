@@ -240,6 +240,9 @@ int connectToServer(const char *host, int port)
 
 bool startServer(int port)
 {
+    string command = string(SERVER_PATH) + " " + to_string(port) + " &";
+    int result = system(command.c_str());
+    return result == 0;
     // Build the command text: SERVER_PATH + " " + port as text + "&"
     //   Example: "./server 5001 &"
     // Call system() with it.
@@ -247,6 +250,25 @@ bool startServer(int port)
 }
 int connectToServerWithWakeup()
 {
+    int sock = connectToServer(serverHost.c_str(), serverPort);
+    if (sock >= 0)
+    {
+        return sock;
+    }
+    if (!startServer(serverPort))
+    {
+        return -1;
+    }
+    for (int attempt = 0; attempt < STARTUP_MAX_ATTEMPTS; attempt++)
+    {
+        usleep(STARTUP_POLL_INTERVAL_MS * 1000);
+        sock = connectToServer(serverHost.c_str(), serverPort);
+        if (sock >= 0)
+        {
+            return sock;
+        }
+    }
+    return -1;
     // 1. Try connectToServer(). If it works, return that socket. The server is alive.
     // 2. Otherwise call startServer(). If it fails, return -1.
     // 3. Try connectToServer() up to STARTUP_MAX_ATTEMPTS times 
@@ -258,9 +280,73 @@ int connectToServerWithWakeup()
 // PART 2: PASSING THE STRING AND THE REPLY (one client, called by the main thread only)
 // =============================================================================================
 
-
+bool relayStream(int fromSock, int toSock)
+{
+    char buf[IO_BUFFER_SIZE];
+    string pending;
+    unsigned int checksum = 0;
+    long total = 0;
+    while (true)
+    {
+        int n = recv(fromSock, buf, IO_BUFFER_SIZE, 0);
+        if (n < 0)
+        {
+            return false;
+        }
+        if (n == 0)
+        {
+            break;
+        }
+        total += n;
+        pending.append(buf, n);
+        if (pending.size() > 4)
+        {
+            size_t forward = pending.size() - 4;
+            checksum = checksumUpdate(checksum, pending.data(), forward);
+            if (!sendAll(toSock, pending.data(), forward))
+            {
+                return false;
+            }
+            pending.erase(0, forward);
+        }
+    }
+    if (total < 5)
+    {
+        return false;
+    }
+    unsigned int received = 0;
+    char *p = (char *)&received;
+    for (int i = 0; i < 4; i++)
+    {
+        p[i] = pending[i];
+    }
+    if (received != checksum)
+    {
+        return false;
+    }
+    return sendAll(toSock, pending.data(), 4);
+}
 void relayOneClient(ClientInfo &c)
 {
+    int serverSock = connectToServerWithWakeup();
+    if (serverSock < 0)
+    {
+        sendError(c.sock, "backend server failed to start");
+        close(c.sock);
+        return;
+    }
+    bool uploadOk = relayStream(c.sock, serverSock);
+    shutdown(serverSock, SHUT_WR);
+    if (!uploadOk)
+    {
+        sendError(c.sock, "upload checksum mismatch");
+        close(serverSock);
+        close(c.sock);
+        return;
+    }
+    relayStream(serverSock, c.sock);
+    close(serverSock);
+    close(c.sock);
     // 1. serverSock = connectToServerWithWakeup().
     //    If it is -1: sendError "backend server failed to start", close clientSock, return.
     // 3. Client -> server: repeat recv() from clientSock into a buffer of IO_BUFFER_SIZE and sendAll() it to serverSock.

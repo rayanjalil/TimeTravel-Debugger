@@ -28,3 +28,6 @@ Wrote senderror and made a helper function for checksum returns false if sending
 15/11/2026
 Day 3:
 wrote createlisten socket which creates a TCP socket which binds it to the given port and starts listening prints an error and exits if anything fails. wrote connectToServer creates a TCP socket and connects it to the given IP and port returns the socket or -1 if the connection fails.
+23/11/2026
+Day 4:
+wrote connectToServerWithWakeup tries to connect to the server if it is down starts it with startServer and retries every 100 ms up to 50 times returns the socket or -1 wrote startServer that builds the command "./server <port> &" and runs it with system() so the server starts in the background returns true if the command was launched.wrote relayOneClient with a helper function relayStream which helps connects to the server relays the client's upload to it and the servers reply back using relayStream which holds back the last 4 checksum bytes verifies them and withholds the trailer if the check fails sends the client an error for a bad upload or a server that will not start.
