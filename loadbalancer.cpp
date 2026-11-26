@@ -35,8 +35,8 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <stdexcept>
-#include "helper.h"
 using namespace std;
+#include "helper.h"
 
 
 // ---- Constants ----
@@ -47,7 +47,7 @@ const int MAX_PENDING_CLIENTS = 8;         // clients allowed to wait in our que
 const int STARTUP_MAX_ATTEMPTS = 50;       // after starting the server, how many times we try to connect
 const int STARTUP_POLL_INTERVAL_MS = 100;  // wait between those tries (50 x 100 ms = 5 seconds in total)
 int lbPort = 5000;
-string serverHost = "127.0.0.0";
+string serverHost = "127.0.0.1";
 int serverPort = 5001;
 
 
@@ -86,7 +86,7 @@ public:
     }
     void enqueue(const T &val)
     {
-        Node* ode = new Node{val, nullptr};
+        Node* node = new Node{val, nullptr};
         if(rear == nullptr)
         {
             front = rear = node;
@@ -365,6 +365,32 @@ void relayOneClient(ClientInfo &c)
 
 void acceptLoop(int listenSock)
 {
+    while (flag)
+    {
+        sockaddr_in clientAddr = {};
+        socklen_t addrLen = sizeof(clientAddr);
+        int sock = accept(listenSock, (sockaddr *)&clientAddr, &addrLen);
+        if (sock < 0)
+        {
+            cerr << "accept failed" << endl;
+            continue;
+        }
+        ClientInfo client;
+        client.sock = sock;
+        client.address = inet_ntoa(clientAddr.sin_addr);
+        client.port = ntohs(clientAddr.sin_port);
+        client.arrivedAt = time(nullptr);
+        queueMutex.lock();
+        if (pendingClients.size() >= MAX_PENDING_CLIENTS)
+        {
+            queueMutex.unlock();
+            sendError(sock, "server busy, try again later");
+            close(sock);
+            continue;
+        }
+        pendingClients.enqueue(client);
+        queueMutex.unlock();
+    }
     // Repeat: accept() a new client. 
     //  If pendingClients.size() is already MAX_PENDING_CLIENTS: unlock, sendError "server busy, try again later",
     // else
@@ -376,6 +402,30 @@ void acceptLoop(int listenSock)
 }
 void dispatcherLoop()
 {
+    const int MAX_WAIT_SECONDS = 30;
+    while (flag)
+    {
+        bool gotClient = false;
+        ClientInfo client;
+        queueMutex.lock();
+        if (!pendingClients.isEmpty())
+        {
+            client = pendingClients.dequeue();
+            gotClient = true;
+        }
+        queueMutex.unlock();
+        if (!gotClient)
+        {
+            usleep(50 * 1000);
+            continue;
+        }
+        if (time(nullptr) - client.arrivedAt > MAX_WAIT_SECONDS)
+        {
+            close(client.sock);
+            continue;
+        }
+        relayOneClient(client);
+    }
     // This runs in the main thread and never ends.
     // Repeat:
     //   Lock queueMutex, take ONE client out of the queue if there is one, unlock.
@@ -388,10 +438,22 @@ void handler(int sg) {
 }
 int main(int argc, char *argv[])
 {
-
-    signal(SIGINT, handler); // whenever ctrl+c will be pressed to exit the program the flag wll be set so insead of using infinite loop you can loop on flag to safely close things and exit
+    signal(SIGINT, handler);
+    signal(SIGPIPE, SIG_IGN);
+    if (argc != 3)
+    {
+        cerr << "usage: ./load_balancer <server_ip> <server_port>" << endl;
+        return 1;
+    }
+    serverHost = argv[1];
+    serverPort = atoi(argv[2]);
+    int listenSock = createListenSocket(lbPort);
+    thread acceptor(acceptLoop, listenSock);
+    acceptor.detach();
+    dispatcherLoop();
+    return 0;
+    // whenever ctrl+c will be pressed to exit the program the flag wll be set so insead of using infinite loop you can loop on flag to safely close things and exit
     // 2. listenSock = createListenSocket(LB_PORT).
     // 3. Start a thread that runs acceptLoop(listenSock) and detach it.
     // 4. Call dispatcherLoop().
-    return 0;
 }
