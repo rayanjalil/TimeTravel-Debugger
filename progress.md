@@ -34,3 +34,6 @@ wrote connectToServerWithWakeup tries to connect to the server if it is down sta
 26/11/2026
 Day 5:
 wrote acceptLoop which repeatedly accepts clients records their IP port and arrival time and puts them in the queue under queueMutex if 8 are already waiting it sends "server busy, try again later" and closes that client never waits for the server.wrote dispatcherLoop repeatedly takes one client at a time out of the queue under queueMutex if the queue is empty it sleeps 50 ms and checks again if a client waited more than 30 seconds it closes that socket with no reply otherwise it calls relayOneClient and takes the next client only after that one is finished stops when Ctrl+C sets flag.
+28/11/2026
+Day 6:
+wrote recvAll which keeps calling recv until exactly n bytes are stored in the buffer adding what each call returns to a running total returns false if the connection closes or fails before n bytes arrive true once all n have arrived. wrote sendAll which keeps calling send until all n bytes have gone out adding what each call accepted to a running total and continuing from the first unsent byte returns false as soon as send fails or returns 0 true when everything has been sent.

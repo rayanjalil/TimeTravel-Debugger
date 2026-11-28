@@ -88,11 +88,33 @@ struct DebugSession
 
 bool recvAll(int sock, char *buf, size_t n)
 {
+    size_t totalReceived = 0;
+    while (totalReceived < n)
+    {
+        ssize_t got = recv(sock, buf + totalReceived, n - totalReceived, 0);
+        if (got <= 0)
+        {
+            return false;
+        }
+        totalReceived += got;
+    }
+    return true;
     // recv() can return fewer bytes than asked for, so keep calling it until exactly n bytes are read.
     // Return false if the connection closes or fails before n bytes arrive.
 }
 bool sendAll(int sock, const char *buf, size_t n)
 {
+    size_t totalSent = 0;
+    while (totalSent < n)
+    {
+        ssize_t sent = send(sock, buf + totalSent, n - totalSent, 0);
+        if (sent <= 0)
+        {
+            return false;
+        }
+        totalSent += sent;
+    }
+    return true;
     // send() can send fewer bytes than asked for, so keep calling it until all n bytes are sent.
     // Use the flag MSG_NOSIGNAL. Return false if the connection fails.
 }
